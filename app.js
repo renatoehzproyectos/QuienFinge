@@ -1,5 +1,5 @@
 import { CATEGORIES, poolFor } from './words.js';
-import { MIN_PLAYERS, MAX_PLAYERS, maxImpostors, pickWord, assignRoles, resolve, checkNames } from './game.js';
+import { MIN_PLAYERS, MAX_PLAYERS, maxImpostors, pickWord, assignRoles, checkNames } from './game.js';
 
 const root = document.getElementById('app');
 const S = {
@@ -13,6 +13,31 @@ const S = {
 };
 let tickId = null;
 
+/* ---------- Recordar nombres y ajustes (si el navegador lo permite) ---------- */
+const KEY = 'quienfinge:v1';
+function load() {
+  try {
+    const d = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (!d) return;
+    if (Array.isArray(d.names) && d.names.length >= MIN_PLAYERS && d.names.length <= MAX_PLAYERS) S.names = d.names.map((n) => String(n).slice(0, 18));
+    if (CATEGORIES.includes(d.category)) S.category = d.category;
+    if ([1, 2, 3, 5].includes(d.minutes)) S.minutes = d.minutes;
+    if (Number.isInteger(d.impostors) && d.impostors >= 1) S.impostors = Math.min(d.impostors, maxImpostors(S.names.length));
+  } catch (_) { /* sin almacenamiento: no pasa nada */ }
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify({ names: S.names, category: S.category, minutes: S.minutes, impostors: S.impostors })); } catch (_) {}
+}
+load();
+
+/* ---------- Pantalla siempre encendida durante la partida ---------- */
+let wake = null;
+async function keepAwake() {
+  try { if ('wakeLock' in navigator && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } } catch (_) {}
+}
+function letSleep() { try { wake && wake.release(); } catch (_) {} wake = null; }
+const buzz = (ms = 12) => { try { navigator.vibrate && navigator.vibrate(ms); } catch (_) {} };
+
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (ms) => {
   const s = Math.max(0, Math.ceil(ms / 1000));
@@ -20,19 +45,13 @@ const fmt = (ms) => {
 };
 
 /* ---------- Avatares originales (SVG) ---------- */
-const COLORS = ['#ff5a5f', '#ffb347', '#ff7eb6', '#8b6cff', '#2ec4b6', '#ffd23f', '#4ea8de', '#9bde5a'];
+const COLORS = ['#e4572e', '#e09f1f', '#3f88c5', '#7b6cf6', '#2a9d8f', '#d1495b', '#8d6a9f', '#5b8e7d'];
+const nameAt = (i) => String(((S.screen === 'players' || S.screen === 'settings' || !S.round) ? S.names : S.round.names)[i] || '').trim();
 function avatar(i, size = 56) {
-  const c = COLORS[i % COLORS.length];
-  const shapes = [
-    `<circle cx="32" cy="32" r="28" fill="${c}"/>`,
-    `<rect x="5" y="5" width="54" height="54" rx="16" fill="${c}"/>`,
-    `<polygon points="32,3 59,18 59,46 32,61 5,46 5,18" fill="${c}"/>`,
-  ];
-  const mouths = ['M22 43q10 8 20 0', 'M23 44h18', 'M22 46q10-9 20 0'];
-  return `<svg class="avatar" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true">${shapes[i % 3]}
-    <circle cx="23" cy="28" r="6" fill="#fff"/><circle cx="41" cy="28" r="6" fill="#fff"/>
-    <circle cx="24" cy="29" r="3" fill="#16141a"/><circle cx="40" cy="29" r="3" fill="#16141a"/>
-    <path d="${mouths[(i >> 1) % 3]}" stroke="#16141a" stroke-width="3" fill="none" stroke-linecap="round"/></svg>`;
+  const c = COLORS[i % COLORS.length], n = nameAt(i);
+  const ch = n ? [...n][0].toUpperCase() : String(i + 1);
+  return `<svg class="avatar" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="${c}"/>
+    <text x="32" y="33" text-anchor="middle" dominant-baseline="central" font-family="Space Grotesk, DM Sans, sans-serif" font-weight="700" font-size="30" fill="#fff">${esc(ch)}</text></svg>`;
 }
 
 /* ---------- Temporizador basado en marcas de tiempo ---------- */
@@ -53,7 +72,7 @@ const topbar = (title, act = 'back') => `<header class="top"><button class="icon
 const VIEWS = {
   home: () => `<section class="view home">
     <div class="hero"><h1>¿Quién<br><span class="bar">finge?</span></h1>
-    <p>Todos reciben una palabra secreta… excepto el impostor.</p></div>
+    <p>Todos reciben un tema secreto… excepto el impostor.</p></div>
     <div class="foot"><button class="btn primary" data-act="start">Nueva partida</button>
     <p class="fine">Gratis, sin anuncios y sin cuenta.</p></div></section>`,
 
@@ -61,7 +80,7 @@ const VIEWS = {
     const v = checkNames(S.names);
     return `<section class="view">${topbar('Jugadores')}
     <div class="list">${S.names.map((n, i) => `<div class="row">${avatar(i, 44)}
-      <input class="name-input" data-i="${i}" maxlength="18" autocomplete="off" placeholder="Nombre del jugador ${i + 1}" value="${esc(n)}" aria-label="Nombre del jugador ${i + 1}">
+      <input class="name-input" data-i="${i}" maxlength="18" autocomplete="off" autocapitalize="words" enterkeyhint="${i === S.names.length - 1 && S.names.length < MAX_PLAYERS ? 'next' : 'done'}" placeholder="Nombre del jugador ${i + 1}" value="${esc(n)}" aria-label="Nombre del jugador ${i + 1}">
       <button class="icon sm" data-act="rm" data-i="${i}" aria-label="Quitar jugador ${i + 1}" ${S.names.length <= MIN_PLAYERS ? 'disabled' : ''}>✕</button></div>`).join('')}</div>
     <button class="btn ghost" data-act="add" ${S.names.length >= MAX_PLAYERS ? 'disabled' : ''}>+ Añadir jugador</button>
     <div class="foot"><p class="hint" id="hint" role="status">${esc(v.message)}</p>
@@ -109,33 +128,23 @@ const VIEWS = {
   },
 
   vote: () => {
-    const r = S.round, v = r.vi, name = esc(r.names[v]);
-    const prog = `Voto ${v + 1} de ${r.names.length}`;
-    if (r.vphase === 'pass') return `<section class="view center">${topbar(prog, 'quit')}
-      <div class="stage">${avatar(v, 120)}<p class="lead">Pasa el teléfono a</p><div class="big-name">${name}</div>
-      <p>Vota en secreto. Nadie más debe mirar.</p></div>
-      <div class="foot"><button class="btn primary" data-act="votego">Soy ${name}, votar</button></div></section>`;
-    return `<section class="view">${topbar(prog, 'quit')}
+    const r = S.round;
+    return `<section class="view">${topbar('Votación', 'quit')}
       <h1 class="q">¿Quién es el impostor?</h1>
-      <p class="lead left">${name}, elige a quien creas que está fingiendo.</p>
-      <div class="cards">${r.names.map((n, i) => i === v ? '' : `<button class="card ${r.sel === i ? 'sel' : ''}" data-act="pick" data-i="${i}" aria-pressed="${r.sel === i}">${avatar(i, 64)}<span>${esc(n)}</span>${r.sel === i ? '<b class="tick" aria-hidden="true">✓</b>' : ''}</button>`).join('')}</div>
-      <div class="foot"><button class="btn primary" data-act="send" ${r.sel == null ? 'hidden' : ''}>Enviar voto</button></div></section>`;
+      <p class="lead left">Elijan entre todos, con un solo toque.</p>
+      <div class="cards">${r.names.map((n, i) => `<button class="card" data-act="pick" data-i="${i}">${avatar(i, 64)}<span>${esc(n)}</span></button>`).join('')}</div></section>`;
   },
 
   results: () => {
-    const r = S.round, res = resolve(r.votes, r.roles);
+    const r = S.round, acc = r.accused, name = esc(r.names[acc]);
+    const found = r.roles[acc] === true;
     const imps = r.names.filter((_, i) => r.roles[i]);
-    const title = res.tie ? 'Empate' : res.found ? '¡Lo encontraron!' : '¡Ups!';
-    const sub = res.tie
-      ? `Empate entre ${res.leaders.map((i) => esc(r.names[i])).join(' y ')}: el grupo no señaló a un único sospechoso.`
-      : res.found ? `El grupo señaló a ${esc(r.names[res.leaders[0]])} y acertó.`
-      : `El grupo señaló a ${esc(r.names[res.leaders[0]])}, pero no era impostor.`;
-    const order = r.names.map((n, i) => i).sort((a, b) => res.counts[b] - res.counts[a]);
+    const title = found ? '¡Lo encontraron!' : '¡Ups!';
+    const sub = found ? `${name} era impostor. ¡Acertaron!` : `${name} no era impostor.`;
     return `<section class="view">
-      <div class="result"><h1>${title}</h1><p class="lead left">${sub}</p>
+      <div class="result ${found ? 'win' : 'lose'}"><h1>${title}</h1><p class="lead left">${sub}</p>
       <div class="reveal-box"><small>${imps.length > 1 ? 'Los impostores eran' : 'El impostor era'}</small><b>${imps.map(esc).join(' y ')}</b>
-      <small>La palabra secreta era</small><b>${esc(r.word)}</b></div>
-      <h3>Votos</h3><ul class="votes">${order.map((i) => `<li class="${r.roles[i] ? 'imp' : ''}">${avatar(i, 32)}<span>${esc(r.names[i])}${r.roles[i] ? ' (impostor)' : ''}</span><b>${res.counts[i]}</b></li>`).join('')}</ul></div>
+      <small>El tema secreto era</small><b>${esc(r.word)}</b></div></div>
       <div class="foot two"><button class="btn ghost" data-act="edit">Editar jugadores</button><button class="btn primary" data-act="again">Jugar de nuevo</button></div></section>`;
   },
 };
@@ -155,7 +164,8 @@ function startRound() {
   const names = S.names.map((n) => n.trim());
   const word = pickWord(poolFor(S.category), S.lastWord);
   S.lastWord = word;
-  S.round = { names, word, roles: assignRoles(names.length, S.impostors), idx: 0, phase: 'pass', shown: false, votes: [], vi: 0, vphase: 'pass', sel: null };
+  save(); keepAwake();
+  S.round = { names, word, roles: assignRoles(names.length, S.impostors), idx: 0, phase: 'pass', shown: false, accused: null };
   go('reveal');
 }
 function beginTimer() {
@@ -166,17 +176,16 @@ function beginTimer() {
 }
 function goVote() {
   stopClock();
-  S.round.vi = 0; S.round.vphase = 'pass'; S.round.sel = null;
   go('vote');
 }
 
 const ACTIONS = {
   start: () => go('players'),
   back: () => go(S.screen === 'settings' ? 'players' : 'home'),
-  quit: () => { if (confirm('¿Salir de la partida? Se perderá la ronda actual.')) { stopClock(); go('home'); } },
-  add: () => { if (S.names.length < MAX_PLAYERS) { S.names.push(''); render(); } },
+  quit: () => { if (confirm('¿Salir de la partida? Se perderá la ronda actual.')) { stopClock(); letSleep(); go('home'); } },
+  add: () => { if (S.names.length < MAX_PLAYERS) { S.names.push(''); render(); focusLastName(); } },
   rm: (el) => { if (S.names.length > MIN_PLAYERS) { S.names.splice(+el.dataset.i, 1); render(); } },
-  settings: () => { if (checkNames(S.names).ok) { S.impostors = Math.min(S.impostors, maxImpostors(S.names.length)); go('settings'); } },
+  settings: () => { if (checkNames(S.names).ok) { S.impostors = Math.min(S.impostors, maxImpostors(S.names.length)); save(); go('settings'); } },
   'imp-': () => { S.impostors = Math.max(1, S.impostors - 1); render(); },
   'imp+': () => { S.impostors = Math.min(maxImpostors(S.names.length), S.impostors + 1); render(); },
   min: (el) => { S.minutes = +el.dataset.v; render(); },
@@ -196,15 +205,7 @@ const ACTIONS = {
     render();
   },
   vote: goVote,
-  votego: () => { S.round.vphase = 'pick'; S.round.sel = null; render(); },
-  pick: (el) => { S.round.sel = +el.dataset.i; render(); },
-  send: () => {
-    const r = S.round;
-    if (r.sel == null || r.sel === r.vi) return;
-    r.votes[r.vi] = r.sel; // un voto por jugador, nunca por sí mismo
-    r.vi++; r.sel = null; r.vphase = 'pass';
-    r.vi >= r.names.length ? go('results') : render();
-  },
+  pick: (el) => { S.round.accused = +el.dataset.i; go('results'); },
   again: startRound,
   edit: () => go('players'),
 };
@@ -212,8 +213,18 @@ const ACTIONS = {
 root.addEventListener('click', (e) => {
   if (e.target.closest('#hold')) { if (e.detail === 0) toggleSecret(); return; } // clic de teclado
   const el = e.target.closest('[data-act]');
-  if (el && !el.disabled && ACTIONS[el.dataset.act]) ACTIONS[el.dataset.act](el);
+  if (el && !el.disabled && ACTIONS[el.dataset.act]) { buzz(); ACTIONS[el.dataset.act](el); }
 });
+
+root.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || !e.target.classList.contains('name-input')) return;
+  e.preventDefault();
+  const inputs = [...root.querySelectorAll('.name-input')], i = inputs.indexOf(e.target);
+  if (i < inputs.length - 1) inputs[i + 1].focus();
+  else if (e.target.value.trim() && S.names.length < MAX_PLAYERS) { ACTIONS.add(); }
+  else e.target.blur();
+});
+function focusLastName() { const l = [...root.querySelectorAll('.name-input')].pop(); if (l) l.focus(); }
 
 root.addEventListener('input', (e) => {
   if (!e.target.classList.contains('name-input')) return;
@@ -229,8 +240,8 @@ function showSecret() {
   if (!box) return;
   const imp = r.roles[r.idx];
   box.innerHTML = imp
-    ? '<span class="role imp"><b>Eres el impostor</b><em>Disimula y trata de descubrir la palabra.</em></span>'
-    : `<span class="role"><em>La palabra secreta es</em><b>${esc(r.word)}</b></span>`;
+    ? '<span class="role imp"><b>Eres el impostor</b><em>Disimula y trata de descubrir el tema.</em></span>'
+    : `<span class="role"><em>El tema secreto es</em><b>${esc(r.word)}</b></span>`;
   document.getElementById('hold').classList.add('open');
   r.shown = true;
   document.getElementById('cont').disabled = false;
@@ -246,6 +257,6 @@ function toggleSecret() { document.getElementById('hold').classList.contains('op
 root.addEventListener('pointerdown', (e) => { if (e.target.closest('#hold') && e.pointerType !== 'keyboard') { e.preventDefault(); showSecret(); } });
 ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => root.addEventListener(t, (e) => { if (e.target.closest && e.target.closest('#hold')) hideSecret(); }, true));
 root.addEventListener('contextmenu', (e) => { if (e.target.closest('#hold')) e.preventDefault(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) hideSecret(); else tick(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) hideSecret(); else { tick(); if (S.round && S.screen !== 'home') keepAwake(); } });
 
 render();

@@ -5,7 +5,7 @@ ARCHIVOS
 - style.css: diseño adaptable a móviles y escritorio.
 - app.js: interfaz y flujo de la partida.
 - game.js: reglas, roles y votaciones.
-- words.js: categorías y palabras.
+- words.js: categorías y palabras (español de Chile).
 
 CÓMO EJECUTAR
 1. Descomprime el ZIP.
